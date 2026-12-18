@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sage-balrog"
+version = "0.1.0"
+description = "SAGE: Structured Abstraction and Goal-directed Execution agent for BALROG"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+
+[project.scripts]
+sage-eval = "sage.eval:main"
+
+[tool.setuptools.packages.find]
+include = ["sage*"]
