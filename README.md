@@ -33,8 +33,8 @@ The compressed belief state replaces raw scrolling history, keeping prompts shor
 
 ### 2. Hierarchical planning
 
-- **Strategic step** (step 1, every 10 steps, or when a loop is detected): the LLM writes a 2–4 item plan grounded in the current belief state, then chooses an action.
-- **Tactical steps**: the LLM sees the current observation, the world memory, and its active plan, and outputs a 1–2 sentence `THOUGHT` plus a single `ACTION`.
+- **Strategic step** (step 1, every 12 steps, or when a loop is detected): the LLM writes a 2–4 item plan grounded in the current belief state, then chooses an action.
+- **Tactical steps**: the LLM sees the current observation, the world memory, and its active plan, and outputs a one-sentence `THOUGHT` plus a single `ACTION`.
 
 ### 3. Reflective execution and action validation
 
@@ -98,15 +98,17 @@ sage-eval \
 ### Option B: MLX (Apple Silicon, used for our submission)
 
 ```bash
-pip install mlx-lm
-huggingface-cli download mlx-community/Qwen2.5-7B-Instruct-4bit
+pip install mlx-lm==0.32.2
+huggingface-cli download mlx-community/Qwen2.5-7B-Instruct-4bit --local-dir ./Qwen2.5-7B-Instruct-4bit
 
 mlx_lm.server \
-  --model mlx-community/Qwen2.5-7B-Instruct-4bit \
-  --port 8080 \
-  --decode-concurrency 8 \
-  --prompt-cache-size 32 \
-  --max-tokens 256 \
+  --model "$PWD/Qwen2.5-7B-Instruct-4bit" \
+  --host 127.0.0.1 --port 8080 \
+  --decode-concurrency 16 \
+  --prompt-concurrency 8 \
+  --prompt-cache-size 24 \
+  --prompt-cache-bytes 2500000000 \
+  --max-tokens 128 \
   --temp 0.0
 
 export BALROG_ROOT=/path/to/BALROG
@@ -115,13 +117,15 @@ sage-eval \
   agent.type=sage \
   agent.max_image_history=0 \
   agent.max_text_history=16 \
-  eval.num_workers=8 \
+  eval.num_workers=16 \
   client.client_name=vllm \
-  client.model_id=mlx-community/Qwen2.5-7B-Instruct-4bit \
-  client.base_url=http://localhost:8080/v1 \
+  client.model_id="$PWD/Qwen2.5-7B-Instruct-4bit" \
+  client.base_url=http://127.0.0.1:8080/v1 \
   client.generate_kwargs.temperature=0.0 \
-  client.generate_kwargs.max_tokens=256
+  client.generate_kwargs.max_tokens=128
 ```
+
+Note: in `mlx-lm` 0.32.x, `client.model_id` must match the `--model` path passed to `mlx_lm.server`; otherwise the server attempts to download the requested model ID from Hugging Face. Keep `--prompt-cache-bytes` around 2.5 GB or lower on 24 GB Macs so the GPU working set does not spill into swap.
 
 To run a quick subset (e.g. 2 episodes of TextWorld), append `envs.names=textworld eval.num_episodes.textworld=2`.
 

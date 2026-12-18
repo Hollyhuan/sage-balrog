@@ -24,4 +24,4 @@ sage-eval \
   client.model_id="${MODEL_ID}" \
   client.base_url="${BASE_URL}" \
   client.generate_kwargs.temperature=0.0 \
-  client.generate_kwargs.max_tokens=512
+  client.generate_kwargs.max_tokens=128
