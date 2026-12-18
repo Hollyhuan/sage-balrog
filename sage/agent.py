@@ -50,23 +50,33 @@ def make_memory(env_kind: str, instruction: str) -> BaseMemory:
     return BaseMemory(instruction)
 
 
+def parse_prompt_actions(instruction: str):
+    actions = []
+    for m in re.finditer(r"^([A-Za-z][A-Za-z ]{0,22}):\s+\S", instruction, re.M):
+        name = m.group(1).strip()
+        if name.lower() in ("tip", "note", "goal", "play"):
+            continue
+        actions.append(name)
+    return actions if len(actions) >= 4 else None
+
+
 class SAGEAgent(BaseAgent):
     def __init__(self, client_factory, prompt_builder, config=None):
         super().__init__(client_factory, prompt_builder)
         self.client = client_factory()
-        self.plan_interval = 10
-        self.history_turns = 3
+        self.plan_interval = 12
+        self.history_turns = 2
         self.reset()
 
     def reset(self):
         self.prompt_builder.reset()
         self.memory = None
         self.env_kind = "generic"
+        self.task_actions = None
         self.plan = ""
         self.history = deque(maxlen=self.history_turns)
         self.prev_obs_text = None
         self.prev_short_text = ""
-        self.last_raw_action = None
         self.system_prompt_sent = False
 
     def _ensure_memory(self):
@@ -75,8 +85,11 @@ class SAGEAgent(BaseAgent):
         if self.memory is None or kind != self.env_kind:
             self.env_kind = kind
             self.memory = make_memory(kind, instruction)
+            self.task_actions = parse_prompt_actions(instruction) if kind in ("minihack", "nle", "crafter") else None
 
     def _valid_actions(self):
+        if self.task_actions:
+            return self.task_actions
         if self.env_kind == "minihack":
             return VALID_ACTIONS["nethack_minihack"]
         if self.env_kind == "nle":
@@ -118,8 +131,8 @@ class SAGEAgent(BaseAgent):
             low_map = {v.lower(): v for v in valid}
             if action.lower() in low_map:
                 return low_map[action.lower()], thought
-            if action.lower().startswith("move ") and action.lower() in low_map:
-                return low_map[action.lower()], thought
+            if action.lower().startswith("move ") and action[5:].lower() in low_map:
+                return low_map[action[5:].lower()], thought
             for line in raw.splitlines():
                 cleaned = line.strip().strip("`*_\"' .")
                 if cleaned.lower() in low_map:
@@ -129,8 +142,14 @@ class SAGEAgent(BaseAgent):
                 return contained[0], thought
             return action, thought
 
-        action = re.sub(r"^(go|take|open|unlock|eat|cook|slice|chop|dice|prepare|put|insert|drop|inventory|look|examine)\b.*", lambda m: m.group(0), action, flags=re.I)
         return action, thought
+
+    def _compact_obs(self, obs_text: str) -> str:
+        if isinstance(self.memory, NetHackMemory):
+            return NetHackMemory.compact_obs(obs_text)
+        if isinstance(self.memory, BabaIsAIMemory):
+            return "See WORLD MEMORY for the global map, rule words, and object coordinates."
+        return obs_text
 
     def _build_messages(self, obs_text: str, short_text: str, image, need_plan: bool):
         instruction = self.prompt_builder.system_prompt or ""
@@ -143,7 +162,7 @@ class SAGEAgent(BaseAgent):
             Message(role="user", content=instruction + "\n\n" + act_hint + FORMAT_GUIDE),
             Message(
                 role="assistant",
-                content="Understood. I will use the world memory, follow my plan, avoid repeating failed actions, and reply with THOUGHT and ACTION.",
+                content="Understood. I will use WORLD MEMORY, follow my plan, and reply with THOUGHT and ACTION.",
             ),
         ]
         for past_obs, past_reply in self.history:
@@ -151,19 +170,20 @@ class SAGEAgent(BaseAgent):
             messages.append(Message(role="assistant", content=past_reply))
 
         memory_text = self.memory.render(obs_text)
-        plan_text = f"CURRENT PLAN:\n{self.plan}" if self.plan else "CURRENT PLAN: None yet."
+        plan_text = f"CURRENT PLAN: {self.plan}" if self.plan else "CURRENT PLAN: None yet."
         suffix = PLAN_SUFFIX if need_plan else TACTICAL_SUFFIX
+        compact_obs = self._compact_obs(obs_text)
         current_content = (
-            f"Step {self.memory.step}.\n\n"
+            f"Step {self.memory.step}\n"
             f"{plan_text}\n\n"
             f"WORLD MEMORY:\n{memory_text}\n\n"
-            f"CURRENT OBSERVATION:\n{obs_text}"
+            f"OBSERVATION:\n{compact_obs}"
         )
-        if short_text and short_text not in obs_text:
-            current_content += f"\n\nSTATUS / INVENTORY:\n{short_text}"
+        if short_text and short_text not in obs_text and self.env_kind != "crafter":
+            current_content += f"\n\nINVENTORY:\n{short_text}"
         if image is not None:
             current_content += "\n\n[Current visual observation attached.]"
-        current_content += "\n" + suffix
+        current_content += "\n\n" + suffix
         messages.append(Message(role="user", content=current_content, attachment=image))
         return messages, current_content
 
@@ -181,12 +201,12 @@ class SAGEAgent(BaseAgent):
 
         if invalid_default:
             self.memory.last_feedback = (
-                f"Your previous output was not a valid action (the game defaulted to `{invalid_default}`). Output ONLY the exact valid action after ACTION:."
+                f"Previous output was not a valid action (defaulted to `{invalid_default}`). Output the exact action after ACTION:."
             )
 
         need_plan = (not self.plan) or (self.memory.step % self.plan_interval == 0) or self.memory.is_looping()
         image = obs.get("image") if self.prompt_builder.max_image_history > 0 else None
-        messages, current_content = self._build_messages(obs_text, short_text, image, need_plan)
+        messages, _ = self._build_messages(obs_text, short_text, image, need_plan)
 
         response = self.client.generate(messages)
         total_in = response.input_tokens or 0
@@ -196,7 +216,7 @@ class SAGEAgent(BaseAgent):
         valid = self._valid_actions()
         if (not action) or (valid and action not in valid) or len(action) > 80:
             retry_msgs = messages + [
-                Message(role="assistant", content=response.completion[:500]),
+                Message(role="assistant", content=response.completion[:400]),
                 Message(role="user", content=RETRY_SUFFIX + (("\nValid actions: " + ", ".join(valid)) if valid and len(valid) <= 40 else "")),
             ]
             retry_resp = self.client.generate(retry_msgs)
@@ -210,9 +230,9 @@ class SAGEAgent(BaseAgent):
             elif not action:
                 action = retry_resp.completion.strip().splitlines()[0] if retry_resp.completion.strip() else "wait"
 
-        reply_record = f"THOUGHT: {thought[:240]}\nACTION: {action}"
-        brief_obs = re.sub(r"\s+", " ", obs_text)[:400]
-        self.history.append((f"Observation summary: {brief_obs}\nAction taken: {action}", reply_record))
+        reply_record = f"THOUGHT: {thought[:140]}\nACTION: {action}"
+        brief_obs = re.sub(r"\s+", " ", obs_text)[:180]
+        self.history.append((f"Obs: {brief_obs} -> {action}", reply_record))
         self.prev_obs_text = obs_text
         self.prev_short_text = short_text
 

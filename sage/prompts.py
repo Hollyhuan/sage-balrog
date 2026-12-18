@@ -1,32 +1,31 @@
 FORMAT_GUIDE = """
 How to play effectively:
-1. Use the WORLD MEMORY section: it tracks your persistent map, explored areas, objects, and blocked actions so you do not get lost or repeat mistakes.
-2. Follow your CURRENT PLAN. When asked to update the plan, break the goal into 2-4 concrete subgoals.
-3. Never repeat an action that just failed or left the state unchanged. If stuck, try a different direction, explore an unvisited path, or change your subgoal.
-4. Keep your reasoning brief (1-2 sentences) and ground it in the current observation.
+1. Read WORLD MEMORY: it tracks your persistent map, coordinates, explored exits, and blocked moves.
+2. Follow CURRENT PLAN. When asked to update it, list 2-4 concrete subgoals on one line.
+3. Never repeat an action that was blocked or left the state unchanged. Prefer unexplored directions and progress toward the goal.
+4. Keep THOUGHT to ONE short sentence.
 
-Respond in EXACTLY this format:
-THOUGHT: <1-2 short sentences explaining your immediate next move>
-ACTION: <the exact action to execute, nothing else>
+Output format (strict):
+THOUGHT: <one short sentence>
+ACTION: <exact action string, nothing else>
 """.strip()
 
 PLAN_SUFFIX = """
-Before acting, update your plan for this episode. Output these three lines in order:
-PLAN: <numbered list of 2-4 short concrete subgoals on one line, e.g. 1) ... 2) ... 3) ...>
-THOUGHT: <1-2 short sentences about the current step>
-ACTION: <the exact action to execute>
+Update your plan, then act. Reply in exactly this format:
+PLAN: 1) <subgoal> 2) <subgoal> 3) <subgoal>
+THOUGHT: <one short sentence>
+ACTION: <exact action string>
 """.strip()
 
 TACTICAL_SUFFIX = """
-Based on the current observation, world memory, and your plan, choose the single best next action.
-Remember to output:
-THOUGHT: <1-2 short sentences>
-ACTION: <the exact action to execute>
+Choose the best next action. Reply in exactly this format:
+THOUGHT: <one short sentence>
+ACTION: <exact action string>
 """.strip()
 
 RETRY_SUFFIX = """
-Your previous reply could not be parsed into a valid game action.
-Reply with ONLY the exact action string on a single line, with no explanation, quotes, or punctuation.
+Your previous reply was not a valid action.
+Reply with ONLY the exact action string on one line, no quotes or punctuation.
 """.strip()
 
 VALID_ACTIONS = {

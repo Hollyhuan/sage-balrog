@@ -26,14 +26,21 @@ class TextWorldMemory(BaseMemory):
         self.rooms = OrderedDict()
         self.current_room = None
         self.prev_room = None
+        self.inventory = ""
         self.task = "generic"
         low = instruction.lower()
-        if "coin_collector" in low or "find the coin" in low:
+        if "coin" in low:
             self.task = "coin_collector"
-        elif "cooking" in low or "recipe" in low:
+        elif "cooking" in low or "recipe" in low or "meal" in low:
             self.task = "cooking"
-        elif "treasure" in low or "target object" in low:
+        elif "treasure" in low:
             self.task = "treasure_hunter"
+
+    @staticmethod
+    def clean_obs(text: str) -> str:
+        text = re.sub(r"\n>\s*-=[^\n]*$", "", text)
+        text = re.sub(r"\n>\s*\d+/\d+\s*$", "", text)
+        return text.strip()
 
     @staticmethod
     def parse_room_name(text: str):
@@ -44,7 +51,7 @@ class TextWorldMemory(BaseMemory):
     def parse_exits(text: str):
         exits = set()
         for m in re.finditer(
-            r"(?:exit|exits|going|go|door|path|way|leading)\s+(?:to\s+the\s+|to\s+)?((?:(?:north|south|east|west|up|down)(?:east|west)?(?:\s*,\s*|\s+and\s+|\s*))+)",
+            r"(?:exit|exits|going|go|door|passageway|entranceway|path|way|leading)\s+(?:to\s+the\s+|to\s+)?((?:(?:north|south|east|west|up|down)(?:east|west)?(?:\s*,\s*|\s+and\s+|\s*))+)",
             text,
             re.IGNORECASE,
         ):
@@ -60,8 +67,8 @@ class TextWorldMemory(BaseMemory):
         return self.rooms[name]
 
     def update(self, obs_text: str, prev_action: str = None, prev_obs_text: str = None):
-        super().update(obs_text, prev_action, prev_obs_text)
-        text = obs_text
+        text = self.clean_obs(obs_text)
+        super().update(text, prev_action, prev_obs_text)
         room = self.parse_room_name(text)
         if room is None and self.current_room is not None:
             room = self.current_room
@@ -89,46 +96,51 @@ class TextWorldMemory(BaseMemory):
         for d in self.parse_exits(text):
             info["seen_exits"].add(d)
 
-        for sent in re.split(r"(?<=[.!?])\s+", text):
-            s = sent.strip()
-            if not s or s.startswith("-=") or "exit" in s.lower() and len(s) < 90:
+        if prev_action and prev_action.strip().lower() in ("inventory", "i"):
+            self.inventory = re.sub(r"\s+", " ", text)[:200]
+
+        for para in re.split(r"\n\s*\n", text):
+            s = re.sub(r"\s+", " ", para).strip()
+            if not s or s.startswith("-=") or "welcome" in s.lower() and "textworld" in s.lower():
                 continue
-            if re.search(r"\b(coin|closed|locked|key|keycard|cookbook|recipe|box|chest|safe|fridge|counter|table|stove|oven|bbq|knife|apple|potato|carrot|onion|pepper|meat|egg|flour|water)\b", s, re.I):
-                if s not in info["notes"] and len(info["notes"]) < 8:
-                    info["notes"].append(s)
+            if len(s) < 220 and s not in info["notes"] and len(info["notes"]) < 8:
+                info["notes"].append(s)
 
         if prev_action:
             low = text.lower()
             if "you take" in low or "you pick up" in low:
-                self.log_event(f"Picked up: {prev_action} (in {room})")
-            elif "you unlock" in low:
-                self.log_event(f"Unlocked: {prev_action} (in {room})")
-            elif "you open" in low:
-                self.log_event(f"Opened: {prev_action} (in {room})")
-            elif "recipe" in low or "ingredients" in low:
-                snippet = re.sub(r"\s+", " ", text)[:350]
-                self.log_event(f"Recipe/goal info: {snippet}")
+                self.log_event(f"Took: {prev_action} ({room})")
+            elif "you unlock" in low or "you open" in low:
+                self.log_event(f"{prev_action} ({room})")
+            elif "recipe" in low or "ingredients" in low or "directions" in low:
+                snippet = re.sub(r"\s+", " ", text)[:450]
+                self.log_event(f"RECIPE: {snippet}")
 
     def render(self, current_obs: str) -> str:
-        lines = ["World memory (explored rooms and connections):"]
+        lines = ["Explored map:"]
         for name, info in self.rooms.items():
             known = ", ".join(f"{d}->{dest}" for d, dest in sorted(info["exits"].items()))
             unexplored = sorted(d for d in info["seen_exits"] if d not in info["exits"])
             tag = " (HERE)" if name == self.current_room else ""
-            parts = [f"- {name}{tag} [visited {info['visits']}x]"]
+            parts = [f"- {name}{tag}"]
             if known:
                 parts.append(f"exits: {known}")
             if unexplored:
                 parts.append(f"UNEXPLORED exits: {', '.join(unexplored)}")
             lines.append("; ".join(parts))
-            for note in info["notes"][:4]:
-                lines.append(f"    note: {note}")
+            for note in info["notes"][:3]:
+                lines.append(f"    {note}")
+        if self.inventory:
+            lines.append(f"Last inventory: {self.inventory}")
         if self.events:
-            lines.append("Recent milestones:")
-            for e in list(self.events)[-4:]:
-                lines.append(f"- {e}")
+            for e in list(self.events)[-3:]:
+                lines.append(f"* {e}")
         if self.task == "coin_collector":
-            lines.append("Strategy hint: Systematically take UNEXPLORED exits to find the coin, then `take coin`. Do not revisit explored rooms unless backtracking toward an unexplored exit.")
+            lines.append("Hint: Open closed doors/passageways (`open ...`), explore UNEXPLORED exits to find the coin, then `take coin`.")
+        elif self.task == "cooking":
+            lines.append("Hint: Find the kitchen/cookbook, `examine cookbook`, gather the exact listed ingredients, prepare as instructed (`slice`/`cook ... with stove/BBQ`), then `prepare meal` and `eat meal`.")
+        elif self.task == "treasure_hunter":
+            lines.append("Hint: Open closed doors/containers, explore UNEXPLORED exits, pick up valuables, and `insert <item> into <container>` at the goal location.")
         base = super().render(current_obs)
         if base:
             lines.append(base)

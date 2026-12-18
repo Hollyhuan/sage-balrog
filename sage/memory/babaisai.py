@@ -4,6 +4,21 @@ from sage.memory.base import BaseMemory
 
 MOVES = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 
+OBJ_SYMBOLS = {
+    "baba": "B",
+    "wall": "#",
+    "door": "D",
+    "key": "K",
+    "ball": "o",
+    "flag": "F",
+    "skull": "s",
+    "rock": "r",
+    "tile": ".",
+    "grass": ",",
+    "water": "~",
+    "lava": "!",
+}
+
 
 class BabaIsAIMemory(BaseMemory):
     env_name = "babaisai"
@@ -13,7 +28,10 @@ class BabaIsAIMemory(BaseMemory):
         self.x, self.y = 0, 0
         self.rules = ""
         self.objects = {}
-        self.you_obj = "baba"
+        self.you_objs = ["baba"]
+        self.win_objs = []
+        self.stop_objs = ["wall"]
+        self.push_objs = []
 
     @staticmethod
     def _parse(obs_text: str):
@@ -44,9 +62,24 @@ class BabaIsAIMemory(BaseMemory):
     def update(self, obs_text: str, prev_action: str = None, prev_obs_text: str = None):
         super().update(obs_text, prev_action, prev_obs_text)
         rules, objs = self._parse(obs_text)
+        you, win, stop, push = [], [], [], []
         for r in rules.splitlines():
-            if r.strip().endswith("is you"):
-                self.you_obj = r.strip().split()[0]
+            parts = r.strip().split()
+            if len(parts) == 3 and parts[1] == "is":
+                lhs, prop = parts[0], parts[2]
+                if prop == "you":
+                    you.append(lhs)
+                elif prop == "win":
+                    win.append(lhs)
+                elif prop == "stop":
+                    stop.append(lhs)
+                elif prop == "push":
+                    push.append(lhs)
+        if you:
+            self.you_objs = you
+        self.win_objs = win
+        self.stop_objs = stop
+        self.push_objs = push
 
         if prev_action and prev_action.strip() in MOVES and prev_obs_text:
             _, prev_objs = self._parse(prev_obs_text)
@@ -58,22 +91,26 @@ class BabaIsAIMemory(BaseMemory):
                 self.x += mvx
                 self.y += mvy
             elif prev_set and prev_set == curr_set:
-                self.last_feedback = f"Moving `{prev_action}` was blocked (STOP object or map edge)."
+                self.last_feedback = f"Moving `{prev_action}` was blocked (a STOP object without PUSH, or the map edge)."
 
         self.rules = rules
-        self.objects = {(self.x + dx, self.y + dy): name for dx, dy, name in objs}
+        board = {}
+        for dx, dy, name in objs:
+            board.setdefault((self.x + dx, self.y + dy), []).append(name)
+        self.objects = board
 
-    def _symbol(self, name: str) -> str:
-        if name.startswith("rule `"):
-            word = name[6:-1]
-            return word[:3]
-        return {"baba": "B", "wall": "#", "door": "D", "key": "K", "ball": "o"}.get(name, name[:1])
+    @staticmethod
+    def _cell_symbols(names) -> str:
+        words = [n[6:-1].upper()[:3] for n in names if n.startswith("rule `")]
+        objs = [OBJ_SYMBOLS.get(n, n[:1].lower()) for n in names if not n.startswith("rule `")]
+        syms = words + objs
+        return "/".join(syms) if syms else "."
 
     def render(self, current_obs: str) -> str:
         if not self.objects:
             return ""
-        xs = [p[0] for p in self.objects]
-        ys = [p[1] for p in self.objects]
+        xs = [p[0] for p in self.objects] + [self.x]
+        ys = [p[1] for p in self.objects] + [self.y]
         x0, x1 = min(xs) - 1, max(xs) + 1
         y0, y1 = min(ys) - 1, max(ys) + 1
         header = "      " + "".join(f"{x:>4d}" for x in range(x0, x1 + 1))
@@ -81,20 +118,24 @@ class BabaIsAIMemory(BaseMemory):
         for y in range(y0, y1 + 1):
             cells = []
             for x in range(x0, x1 + 1):
-                if (x, y) == (self.x, self.y) and self.you_obj not in [n for (ox, oy), n in self.objects.items() if (ox, oy) == (x, y)]:
-                    cells.append(f"{'@':>4s}")
-                elif (x, y) in self.objects:
-                    cells.append(f"{self._symbol(self.objects[(x, y)]):>4s}")
-                else:
-                    cells.append(f"{'.':>4s}")
+                here = list(self.objects.get((x, y), []))
+                if (x, y) == (self.x, self.y) and not any(n in self.you_objs for n in here):
+                    here.insert(0, "@")
+                cells.append(f"{self._cell_symbols(here):>4s}")
             rows.append(f"y={y:>3d} " + "".join(cells))
-        coord_list = "; ".join(f"{n}@({gx},{gy})" for (gx, gy), n in sorted(self.objects.items()))
+        key_coords = []
+        for (gx, gy), names in sorted(self.objects.items()):
+            for n in names:
+                if not n.startswith("rule") and n not in ("wall",):
+                    key_coords.append(f"{n}@({gx},{gy})")
         parts = [
-            f"You control `{self.you_obj}` at (x={self.x}, y={self.y}).",
+            f"You ({'/'.join(self.you_objs)}) at (x={self.x}, y={self.y}). +x=right, +y=down.",
             f"Active rules:\n{self.rules}",
-            "Global map (rule words shown as 3-letter abbreviations, @ = you):\n" + "\n".join(rows),
-            "Exact coordinates: " + coord_list,
+            "Map (UPPERCASE 3-letter = pushable rule word; @=you, #=wall, .=empty):\n" + "\n".join(rows),
+            "Object coords: " + (", ".join(key_coords) or "none"),
         ]
+        if not any(" is you" in r for r in self.rules.splitlines()):
+            parts.insert(0, "URGENT: No `<X> is you` rule is active! You cannot move until you form a `<X> is you` rule.")
         base = super().render(current_obs)
         if base:
             parts.append(base)
