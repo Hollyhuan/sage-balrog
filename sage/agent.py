@@ -159,10 +159,14 @@ class SAGEAgent(BaseAgent):
             act_hint = "\nValid actions: " + ", ".join(f"`{a}`" for a in valid) + "\n"
 
         messages = [
-            Message(role="user", content=instruction + "\n\n" + act_hint + FORMAT_GUIDE),
+            Message(role="system", content=instruction + "\n\n" + act_hint + FORMAT_GUIDE),
+            Message(
+                role="user",
+                content="Start the episode. Use WORLD MEMORY, follow your plan, and reply with THOUGHT and ACTION.",
+            ),
             Message(
                 role="assistant",
-                content="Understood. I will use WORLD MEMORY, follow my plan, and reply with THOUGHT and ACTION.",
+                content="Understood. I will reply with THOUGHT and ACTION.",
             ),
         ]
         for past_obs, past_reply in self.history:
