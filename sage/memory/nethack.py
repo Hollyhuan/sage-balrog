@@ -125,6 +125,15 @@ class NetHackMemory(BaseMemory):
             boulders = sorted([p for p, ch in self.explored.items() if ch == "0"])
             fountains = sorted([p for p, ch in self.explored.items() if ch == "{"])
             parts.append(f"Boxoban objects: boulders (char '0') at {boulders}; fountains (char '{{') at {fountains}. Push boulders onto fountains by walking into them; you cannot pull boulders or push two at once.")
+        else:
+            stairs_down = [p for p, ch in self.explored.items() if ch == ">"]
+            if stairs_down:
+                sx, sy = stairs_down[0]
+                parts.append(f"Stairs DOWN (`>`) seen at (x={sx}, y={sy}). Navigate onto `>` and use `down`.")
+            else:
+                parts.append("Stairs down (`>`) not found yet: explore dark/unseen areas and corridors (`#`).")
+            if not self.is_minihack:
+                parts.append("Rules reminder: Do NOT use `up` on Dlvl:1 (it asks to leave the dungeon; answer `n`). Eat when hungry (`eat` then the food letter). Fight weak monsters by moving into them; flee low HP.")
         if self.pending_prompt:
             parts.append(self.pending_prompt)
         blocked_here = [a for (p, a), _ in self.move_failures.items() if p == self.pos]
